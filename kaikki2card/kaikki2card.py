@@ -676,6 +676,23 @@ def audio_html(sources: Sequence[tuple]) -> str:
     return f'<audio controls autoplay preload="none">{tags}</audio>'
 
 
+def card_lemma(r: "Resolution") -> tuple:
+    """(lemma, its entries) a resolved token should be studied under.
+
+    When the token's headword was a form-of stub (noire -> noir, croisé ->
+    croiser), the card belongs to the word it points at, with all of that
+    word's senses, not to the headword's own homograph entries (noire "quarter
+    note"). Several forms of one lemma then merge into a single card.
+    """
+    entries = r.entries
+    if r.followed_stub:
+        targets = [e for e in entries if e["word"] != r.candidate]
+        if targets:
+            entries = targets
+    lemma = entries[0]["word"]
+    return lemma, [e for e in entries if e["word"] == lemma]
+
+
 def build_cards(result: dict, text: str, min_count: int = 2, limit: Optional[int] = None,
                 skip_top: int = 0, known: frozenset = frozenset()) -> List[dict]:
     """Pick frequent non-proper-noun lemmas and render a card for each.
@@ -690,8 +707,7 @@ def build_cards(result: dict, text: str, min_count: int = 2, limit: Optional[int
     for key, r in resolutions.items():
         if not r.entries:
             continue
-        lemma = r.lemmas[0]
-        wanted = [e for e in r.entries if e["word"] == lemma]
+        lemma, wanted = card_lemma(r)
         if all(e["pos"] == "name" for e in wanted):
             continue  # proper nouns make poor vocabulary cards
         lemma_count[lemma] += freq[key]

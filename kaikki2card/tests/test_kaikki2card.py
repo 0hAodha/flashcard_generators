@@ -54,6 +54,10 @@ DUMP = [
           sounds=[{"audio": "Ga-bád.ogg", "ogg_url": OGG, "mp3_url": MP3}]),
     entry("a", senses=[{"glosses": ["vocative particle"]}]),
     entry("A", senses=[{"glosses": ["the letter A"]}]),
+    # a headword that is also a form of another word (like French noire / noir)
+    entry("rua", pos="adj", senses=[{"glosses": ["red"]}, {"glosses": ["ruddy"]}]),
+    entry("ruaí", pos="noun", senses=[{"glosses": ["own homograph noun"]}]),
+    entry("ruaí", pos="adj", senses=[{"glosses": ["plural of rua"], "form_of": [{"word": "rua"}]}]),
     entry("Murchadh", pos="name", senses=[{"glosses": ["a male given name"]}]),
     entry("lúb", senses=[{"glosses": ["alt of loop"], "alt_of": [{"word": "loop2"}]}]),  # missing target
     entry("ciorcal", senses=[{"glosses": ["see ciorcal2"], "form_of": [{"word": "ciorcal2"}]}]),
@@ -206,6 +210,21 @@ def test_cards_cli_limit_is_optional_and_validated(tmp_path, monkeypatch, capsys
     capsys.readouterr()
     assert k.main(["cards", "--lang", "ga", str(text), "--limit", "0"]) == 2
     assert "--limit must be at least 1" in capsys.readouterr().out
+
+
+def test_form_of_headword_makes_a_card_on_the_lemma_with_all_its_senses(conn):
+    text = "ruaí ruaí rua"
+    cards = k.build_cards(k.resolve_text(conn, "ga", text), text, min_count=1)
+    assert [c["front"] for c in cards] == ["rua"]          # not "ruaí", forms merged
+    assert cards[0]["count"] == 3
+    assert "red" in cards[0]["back"] and "ruddy" in cards[0]["back"]
+    assert "own homograph noun" not in cards[0]["back"]    # the form's own noun is not the lemma
+
+
+def test_card_lemma_falls_back_when_stub_target_has_the_same_spelling():
+    e = {"word": "x", "pos": "noun", "senses": []}
+    r = k.Resolution("x", "exact", followed_stub=True, candidate="x", entries=[e])
+    assert k.card_lemma(r) == ("x", [e])
 
 
 def test_cards_min_count_skip_top_and_known(conn):
