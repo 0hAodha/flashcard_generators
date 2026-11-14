@@ -58,6 +58,7 @@ DUMP = [
     entry("rua", pos="adj", senses=[{"glosses": ["red"]}, {"glosses": ["ruddy"]}]),
     entry("ruaí", pos="noun", senses=[{"glosses": ["own homograph noun"]}]),
     entry("ruaí", pos="adj", senses=[{"glosses": ["plural of rua"], "form_of": [{"word": "rua"}]}]),
+    entry("ruaíthe", pos="adj", senses=[{"glosses": ["plural of ruaí"], "form_of": [{"word": "ruaí"}]}]),
     entry("Murchadh", pos="name", senses=[{"glosses": ["a male given name"]}]),
     entry("lúb", senses=[{"glosses": ["alt of loop"], "alt_of": [{"word": "loop2"}]}]),  # missing target
     entry("ciorcal", senses=[{"glosses": ["see ciorcal2"], "form_of": [{"word": "ciorcal2"}]}]),
@@ -212,19 +213,58 @@ def test_cards_cli_limit_is_optional_and_validated(tmp_path, monkeypatch, capsys
     assert "--limit must be at least 1" in capsys.readouterr().out
 
 
-def test_form_of_headword_makes_a_card_on_the_lemma_with_all_its_senses(conn):
-    text = "ruaí ruaí rua"
-    cards = k.build_cards(k.resolve_text(conn, "ga", text), text, min_count=1)
-    assert [c["front"] for c in cards] == ["rua"]          # not "ruaí", forms merged
+def cards_from(conn, text, **kw):
+    kw.setdefault("min_count", 1)
+    return k.build_cards(k.resolve_text(conn, "ga", text), text, **kw)
+
+
+def test_pure_inflected_form_makes_a_card_on_the_lemma(conn):
+    cards = cards_from(conn, "bhean bhean bean")
+    assert [c["front"] for c in cards] == ["bean"]         # not "bhean"; forms merged
     assert cards[0]["count"] == 3
-    assert "red" in cards[0]["back"] and "ruddy" in cards[0]["back"]
-    assert "own homograph noun" not in cards[0]["back"]    # the form's own noun is not the lemma
+    assert "Also a form of" not in cards[0]["back"]
 
 
-def test_card_lemma_falls_back_when_stub_target_has_the_same_spelling():
-    e = {"word": "x", "pos": "noun", "senses": []}
-    r = k.Resolution("x", "exact", followed_stub=True, candidate="x", entries=[e])
-    assert k.card_lemma(r) == ("x", [e])
+def test_word_that_is_also_a_form_keeps_its_own_senses_and_adds_the_lemmas(conn):
+    # ruaí is a real noun AND a form of rua (like table / tabler, devant / devoir)
+    cards = {c["front"]: c for c in cards_from(conn, "ruaí ruaí")}
+    assert list(cards) == ["ruaí"]
+    back = cards["ruaí"]["back"]
+    assert "own homograph noun" in back                    # its own reading is kept
+    assert "Also a form of <strong>rua</strong>" in back   # and the lemma's, labelled
+    assert "red" in back and "ruddy" in back
+    assert back.index("own homograph noun") < back.index("Also a form of")
+
+
+def test_lemma_still_gets_its_own_card_next_to_the_hybrid_one(conn):
+    fronts = sorted(c["front"] for c in cards_from(conn, "ruaí rua"))
+    assert fronts == ["rua", "ruaí"]
+
+
+def test_hybrid_card_does_not_depend_on_token_order(conn):
+    # "ruaíthe" is a pure form of "ruaí": same card, merged with the hybrid one either way
+    a = cards_from(conn, "ruaí ruaíthe")
+    b = cards_from(conn, "ruaíthe ruaí")
+    assert [c["front"] for c in a] == [c["front"] for c in b] == ["ruaí"]
+    assert a[0]["back"].split("In the text")[0] == b[0]["back"].split("In the text")[0]
+    assert "Also a form of" in a[0]["back"] and a[0]["count"] == 2
+
+
+def test_card_lemma_cases():
+    own = {"word": "x", "pos": "noun", "senses": []}
+    tgt = {"word": "y", "pos": "verb", "senses": []}
+    # real entry of its own plus a form-of target -> both, own first
+    r = k.Resolution("x", "exact", followed_stub=True, candidate="x", entries=[own, tgt])
+    assert k.card_lemma(r) == ("x", [own], [tgt])
+    # only the stub's target -> card on the lemma
+    r = k.Resolution("x", "exact", followed_stub=True, candidate="x", entries=[tgt])
+    assert k.card_lemma(r) == ("y", [tgt], [])
+    # target spelled like the headword -> nothing to split, falls back
+    r = k.Resolution("x", "exact", followed_stub=True, candidate="x", entries=[own])
+    assert k.card_lemma(r) == ("x", [own], [])
+    # no stub involved
+    r = k.Resolution("x", "exact", followed_stub=False, candidate="x", entries=[own, tgt])
+    assert k.card_lemma(r) == ("x", [own], [])
 
 
 def test_cards_min_count_skip_top_and_known(conn):

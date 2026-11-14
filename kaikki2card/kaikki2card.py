@@ -677,20 +677,27 @@ def audio_html(sources: Sequence[tuple]) -> str:
 
 
 def card_lemma(r: "Resolution") -> tuple:
-    """(lemma, its entries) a resolved token should be studied under.
+    """(lemma, entries, extra entries) a resolved token should be studied under.
 
-    When the token's headword was a form-of stub (noire -> noir, croisé ->
-    croiser), the card belongs to the word it points at, with all of that
-    word's senses, not to the headword's own homograph entries (noire "quarter
-    note"). Several forms of one lemma then merge into a single card.
+    - A pure inflected form (its headword is only a form-of stub: bhean ->
+      bean, shúil -> súil) gets a card on the word it points at, with that
+      word's senses; all forms of one lemma merge into a single card.
+    - A word that is *also* a real entry of its own and a form of another
+      (table / tabler, devant / devoir, noire / noir) keeps its own card and
+      senses, and the other word's senses come back as `extra`, shown in a
+      "also a form of" section, so neither reading is lost. Which one a given
+      sentence means is not decided here.
     """
     entries = r.entries
     if r.followed_stub:
+        own = [e for e in entries if e["word"] == r.candidate]
         targets = [e for e in entries if e["word"] != r.candidate]
+        if own and targets:
+            return own[0]["word"], own, targets
         if targets:
             entries = targets
     lemma = entries[0]["word"]
-    return lemma, [e for e in entries if e["word"] == lemma]
+    return lemma, [e for e in entries if e["word"] == lemma], []
 
 
 def build_cards(result: dict, text: str, min_count: int = 2, limit: Optional[int] = None,
@@ -702,16 +709,18 @@ def build_cards(result: dict, text: str, min_count: int = 2, limit: Optional[int
     """
     freq, resolutions = result["freq"], result["resolutions"]
     lemma_count: collections.Counter = collections.Counter()
-    lemma_entries: Dict[str, List[dict]] = {}
+    lemma_entries: Dict[str, tuple] = {}   # lemma -> (own entries, extra "form of" entries)
     lemma_forms: Dict[str, List[str]] = collections.defaultdict(list)
     for key, r in resolutions.items():
         if not r.entries:
             continue
-        lemma, wanted = card_lemma(r)
+        lemma, wanted, extra = card_lemma(r)
         if all(e["pos"] == "name" for e in wanted):
             continue  # proper nouns make poor vocabulary cards
         lemma_count[lemma] += freq[key]
-        lemma_entries.setdefault(lemma, wanted)
+        # the richer version wins, so the card does not depend on token order
+        if lemma not in lemma_entries or (extra and not lemma_entries[lemma][1]):
+            lemma_entries[lemma] = (wanted, extra)
         lemma_forms[lemma].append(key)
 
     sentences = sentence_index(text)
@@ -721,8 +730,13 @@ def build_cards(result: dict, text: str, min_count: int = 2, limit: Optional[int
             break
         if lemma in known or lemma.lower() in known:
             continue
-        back = "\n".join(entry_to_html(e) for e in lemma_entries[lemma])
-        audio = audio_html(pick_audio_sources(lemma_entries[lemma]))
+        own, extra = lemma_entries[lemma]
+        back = "\n".join(entry_to_html(e) for e in own)
+        if extra:
+            names = ", ".join(dict.fromkeys(e["word"] for e in extra))
+            back += (f"\n<hr>\n<p><em>Also a form of <strong>{html_escape(names)}</strong>:</em></p>\n"
+                     + "\n".join(entry_to_html(e) for e in extra))
+        audio = audio_html(pick_audio_sources(own + extra))
         if audio:
             back = f"{audio}\n{back}"
         forms = sorted(lemma_forms[lemma], key=lambda k: -freq[k])
